@@ -1767,6 +1767,23 @@ async function syncTick(force){
   catch(e){ SYNCERR=e.message||String(e); }
   SYNCBUSY=false; drawSyncBadge(); drawSyncCard();
 }
+// かならず送り切ってから次へ進みます（2026-12-01 追加）。
+//   syncTick(true) は、ほかの同期が動いている最中（SYNCBUSY）だと
+//   force を付けても何もせずに戻ります。そのため請求書を発行した直後に
+//   freee へ送ろうとすると、共有データベースにまだ無い状態で GAS が探しに行き、
+//   「請求書が見あたりません」で止まっていました。
+//   ここでは syncPullOnly と同じように、動いている同期を待ってから送ります。
+async function syncPushNow(){
+  if(!syncOn()) return "";
+  for(let i=0;i<100&&SYNCBUSY;i++) await new Promise(r=>setTimeout(r,100)); // 最大10秒待つ
+  if(SYNCBUSY) return "ほかの同期が終わりませんでした";
+  SYNCBUSY=true; drawSyncBadge();
+  let err="";
+  try{ if(SINCE&&!PUSHHOLD) await syncPush(); SYNCERR=""; LASTSYNC=nowStr(); }
+  catch(e){ err=e.message||String(e); SYNCERR=err; }
+  SYNCBUSY=false; drawSyncBadge(); drawSyncCard();
+  return err;
+}
 // 発行の直前は「受け取る」だけにします。
 //   送る方は10秒ごとに勝手に動くので、ここで待つ必要がありません。
 //   送るものが多い日は、ここだけで何秒もかかっていました（2026-10-16）。
@@ -6247,7 +6264,15 @@ async function freeeSendNo(no){
   //   先に送っておかないと「請求書が見あたりません」になります（2026-11-21）。
   if(syncOn()){
     dlMsg("共有データベースへ送っています…","wait");
-    try{ await syncTick(true); }catch(e){}
+    let perr="";
+    try{ perr=await syncPushNow(); }catch(e){ perr=e.message||String(e); }
+    if(perr){
+      alert("共有データベースへ送れませんでした。\n\n"+perr
+        +"\n\nfreee へは送っていません。"
+        +"\n画面の右上が「自動保存中」に戻ってから、"
+        +"\n一覧の「freeeへ送る」でもう一度お試しください。");
+      return false;
+    }
   }
 
   let c;
@@ -6958,7 +6983,7 @@ try{const a=localStorage.getItem(ROW_KEY); if(a) iA=JSON.parse(a);
 //   それまでは new Date() だったので、古い版を開いても今日の日付が出てしまい、
 //   「新しい版に差し替わったか」を画面で確かめられませんでした。
 //   4台をそろえたか確かめるのに使います。
-const BUILD_LABEL="2026-12-01b 版（freee作成の流れと明細の備考）";
+const BUILD_LABEL="2026-12-01c 版（freeeへ送る前に必ず同期する）";
 document.getElementById("verLabel").textContent=BUILD_LABEL;
 try{document.getElementById("syncBadge").textContent=
   localStorage.getItem(CFG_KEY)?"● 自動保存中":"● 保存待ち";}catch(e){
