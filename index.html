@@ -400,7 +400,7 @@ tr.new{animation:fl 1.4s ease-out}@keyframes fl{from{background:#FFF4DB}to{backg
   <div class="card" id="bzFyCard"><h2>年度の比較 <span class="cnt" id="bzFyHead"></span><span class="sp"></span>
       <span class="segzei"><button data-z="nuki">税抜で見る</button><button data-z="komi">税込で見る</button></span></h2>
     <p class="hint">💡 年度は<b>5月はじまり</b>です（2026年度＝2026年5月～2027年4月）。<br>
-      <b>上の表は燊本と広島の両方</b>、<b>下の表はいま開いている産地だけ</b>です。<br>
+      <b>上の表は熊本と広島の両方</b>、<b>下の表はいま開いている産地だけ</b>です。<br>
       ここは<b>集計だけ</b>を見ているので、<b>古い年度の明細がこのPCに無くても並びます</b>。<br>
       消費税は<b>目安の数字</b>です（請求書の合計と数円ちがうことがあります）。</p>
     <div id="bzFy"></div></div>
@@ -1566,7 +1566,7 @@ function rowsRebuild_(){
     .reduce((a,x)=>a.concat(ROWC[x].rows||[]),[]);
   // 手元に置くのは今年度と前年度だけです（2026-11-23）。
   //   古い年度の明細は共有データベースにすべて残っています。
-  //   こうしないと3年ぶんでブラウザの保存箱（約5MB・燊本と広島で共用）が
+  //   こうしないと3年ぶんでブラウザの保存箱（約5MB・熊本と広島で共用）が
   //   いっぱいになり、請求書も設定も保存できなくなります。
   SRC=fyCut_(pick("sale")); SRCB=fyCut_(pick("buy")); SRCP=fyCut_(pick("plan"));
   //   「古い年度の明細を読み込む」を押しているあいだは保存しません。
@@ -5423,6 +5423,7 @@ async function issueInvoice_run(custKey){
   if(c) c.scrollIntoView({behavior:"smooth", block:"start"});
   logOp("請求書を発行",inv.invoiceNo+"／"+((inv.partner&&inv.partner.name)||inv.customer)+"／"+inv.targetMonth+"分／税込 ¥"+yen(inv.total));
   dlMsg("請求書を発行しました："+inv.invoiceNo+"（ドライブに保存済み）","ok");
+  return inv;                      // ◆ freee で作成 が、この請求書をそのまま送ります
 }
 // 納品書を発行する（請求には一切触らない）
 // 納品書の中身を組み立てます。
@@ -6313,10 +6314,13 @@ async function freeeSendNo(no){
 // 「◆ freee で作成」… いつもどおり発行（PDFも保存）してから、そのまま freee に送ります
 async function invoiceMakeInFreee(custKey){
   if(!(await freeeOk())) return;
-  const had={}; OPS.invoices.forEach(i=>{ had[i.id]=1; });
-  await issueInvoice(custKey);
-  const inv=OPS.invoices.filter(i=>!had[i.id])[0];
-  if(!inv) return;                       // 発行できなかった（理由は issueInvoice が出しています）
+  //   2026-12-01 まで、ここは「発行の前後で OPS.invoices を見比べて、増えた1件」を
+  //   探していました。ところが発行の直前に共有データベースから最新を取り込むので、
+  //   ほかのPCが出した請求書も「増えた1件」に混ざります。そのせいで
+  //   freee へ進まなかったり、別の請求書を送りかけたりしていました。
+  //   いまは、発行した請求書そのものを受け取ります（納品書・見積書と同じ形）。
+  const inv=await issueInvoice(custKey);
+  if(!inv||!inv.invoiceNo) return;       // 発行できなかった（理由は issueInvoice が出しています）
   await freeeSendNo(inv.invoiceNo);
 }
 
@@ -6954,7 +6958,7 @@ try{const a=localStorage.getItem(ROW_KEY); if(a) iA=JSON.parse(a);
 //   それまでは new Date() だったので、古い版を開いても今日の日付が出てしまい、
 //   「新しい版に差し替わったか」を画面で確かめられませんでした。
 //   4台をそろえたか確かめるのに使います。
-const BUILD_LABEL="2026-11-25a 版（freee側の取消を印せるように）";
+const BUILD_LABEL="2026-12-01b 版（freee作成の流れと明細の備考）";
 document.getElementById("verLabel").textContent=BUILD_LABEL;
 try{document.getElementById("syncBadge").textContent=
   localStorage.getItem(CFG_KEY)?"● 自動保存中":"● 保存待ち";}catch(e){
