@@ -662,8 +662,8 @@ tr.new{animation:fl 1.4s ease-out}@keyframes fl{from{background:#FFF4DB}to{backg
         <th style="width:17%">取引先</th><th style="width:22%">商品</th>
         <th style="width:8%" class="num">容量</th><th style="width:7%">産地</th>
         <th style="width:7%">種別</th><th style="width:9%" class="num">単価</th>
-        <th style="width:7%">単位</th><th style="width:8%">送料区分</th>
-        <th style="width:18%">適用期間</th><th style="width:5%"></th>
+        <th style="width:7%">単位</th><th style="width:6%">税</th><th style="width:8%">送料区分</th>
+        <th style="width:14%">適用期間</th><th style="width:5%"></th>
       </tr></thead><tbody></tbody></table>
     </div>
   </div>
@@ -1932,6 +1932,8 @@ function saleTx(r,dq){
       hai:(fr||lead||frow)?((fr||lead||frow).hai||"自社"):"",
       lead:leadLabel(lead||fr),ship:se,delivSrc:noSrc,
       shohin:shohin,freight:frAmt,
+      //   単価マスタで「税込」を選んだ行は、この金額がすでに税込です（2026-12-12 追加）
+      zeiIn:!!(hit&&hit.zei==="税込"),
       sale:(shohin!=null)?shohin+frAmt:null,buy:null,y:ym[0],m:ym[1],shanai:sh,nobill:nb,
       status:sh?"off":(no<=TODAY?"delivered":"created"),
       why:sh?"対象外":!mp?"対応表に未登録":(tk==null)?"単価マスタに該当なし"
@@ -2858,12 +2860,31 @@ function invExtras(k,y,m){
   });
 }
 // 税率ごとに小計してから消費税（切り捨て）
+// 単価マスタで「税込」を選んだ明細だけでできている請求書かどうか（2026-12-12 追加）
+//   個人のお客様は総額表示（税込）が決まりなので、その取引先の単価は税込で入れます。
+function invZeiIn(rows){
+  const list=(rows||[]).filter(t=>t.shohin!=null);
+  return list.length>0 && list.every(t=>t.zeiIn);
+}
+// 税抜の行と税込の行が混ざっているとき true。どちらで計算すべきか決められません。
+function invZeiMix(rows){
+  const list=(rows||[]).filter(t=>t.shohin!=null);
+  return list.some(t=>t.zeiIn) && !list.every(t=>t.zeiIn);
+}
 function invTotals(rows,ex){
   const tf=TF();
   let shohin=rows.reduce((a,t)=>a+(t.shohin||0),0), soryo=rows.reduce((a,t)=>a+(t.freight||0),0);
   (ex||[]).forEach(e=>{ if(e.tax==="10%") soryo+=e.amount; else shohin+=e.amount; });
+  if(invZeiIn(rows)){
+    // 金額はすでに税込なので、そこから消費税を逆算します。
+    //   消費税 ＝ 税込 −（税込 ÷ 1.08 の切り捨て）
+    //   こうすると、税込750円の品を何個買っても 750×個数 にぴったり合います。
+    const n8=Math.floor(shohin/(1+tf.food)), n10=Math.floor(soryo/(1+tf.fre));
+    return {shohin, soryo, taxF:shohin-n8, taxS:soryo-n10,
+            total:shohin+soryo, zeiIn:true};
+  }
   const taxF=Math.floor(shohin*tf.food), taxS=Math.floor(soryo*tf.fre);
-  return {shohin, soryo, taxF, taxS, total:shohin+soryo+taxF+taxS};
+  return {shohin, soryo, taxF, taxS, total:shohin+soryo+taxF+taxS, zeiIn:false};
 }
 function extraRowsHtml(ex,hasF,withTanka,hasNote){
   // withTanka: 'pre'=数量の前に単価を出す／true=数量の後ろ／false=単価なし
@@ -3815,9 +3836,12 @@ function drawInvList(){
       +(hd.fromNo?' <span class="badge b-wait">'+esc(hd.fromNo)+' の出し直し</span>':'')+'</div></div>'
       +'<div class="sp"></div><div class="amt">'
       +(hasF?'商品: ¥'+yen(shohin)+'　送料: ¥'+yen(soryo)+'　':'')
-      +'税抜: <b>¥'+yen(sub)+'</b>　'
-      +'<span style="font-size:11px">消費税: ¥'+yen(tax)+'</span>　税込: <span class="big">¥'
-      +yen(sub+tax)+'</span></div>'
+      +(tt.zeiIn
+        ? '税込: <span class="big">¥'+yen(sub)+'</span>　'
+          +'<span style="font-size:11px">うち消費税: ¥'+yen(tax)+'</span></div>'
+        : '税抜: <b>¥'+yen(sub)+'</b>　'
+          +'<span style="font-size:11px">消費税: ¥'+yen(tax)+'</span>　税込: <span class="big">¥'
+          +yen(sub+tax)+'</span></div>')
       +'<button class="btn sub" data-invedit="'+esc(k)+'">✎ この請求書を修正</button>'
       +'<div class="menu"><button class="btn" data-menu="inv-'+esc(k)+'">請求書発行 ▾</button>'
       +'<div class="menu-list" id="m-inv-'+esc(k)+'">'
@@ -3959,10 +3983,11 @@ function showInv(k){
     +'<p class="iv-lead">下記の通りご請求申し上げます。</p>'
     +(function(){const bs=boardSubject(rows.map(t=>t.sell),p?p.name:k,k), sj=hd.subject||bs;
       return sj?'<div class="iv-subj"><b>件名</b>'+esc(sj)+'</div>':'';})()
-    +'<table class="iv-amt"><tr><th style="width:130px">小計</th>'
-    +'<th style="width:130px">消費税</th><th style="width:190px">請求金額</th></tr>'
+    +'<table class="iv-amt"><tr><th style="width:130px">'+(tt.zeiIn?'小計（税込）':'小計')+'</th>'
+    +'<th style="width:130px">'+(tt.zeiIn?'うち消費税':'消費税')+'</th>'
+    +'<th style="width:190px">請求金額</th></tr>'
     +'<tr><td>¥'+yen(sub)+'</td><td>¥'+yen(taxF+taxS)+'</td>'
-    +'<td class="big">¥'+yen(sub+taxF+taxS)+'</td></tr></table>'
+    +'<td class="big">¥'+yen(tt.zeiIn?sub:(sub+taxF+taxS))+'</td></tr></table>'
     +'<table class="iv-amt"><tr><th style="width:130px">入金期日</th>'
     +'<th style="width:450px">振込先</th></tr>'
     +'<tr><td>'+esc(due)+'</td><td class="l">'+esc(bank)+'</td></tr></table>'
@@ -4245,6 +4270,7 @@ function drawPrice(){
       +'<td>'+selc("price",i,"kind",p.kind,["販売","仕入","加工賃","対象外"])+'</td>'
       +'<td>'+cell("price",i,"tanka",p.tanka,true,bl)+'</td>'
       +'<td>'+selc("price",i,"unit",p.unit,["円/ケース","円/kg"])+'</td>'
+      +'<td>'+(p.kind==="販売"?selc("price",i,"zei",p.zei||"税抜",["税抜","税込"]):"—")+'</td>'
       +'<td>'+(p.kind==="販売"?selc("price",i,"soryo",p.soryo||"送料込み",["送料込み","送料別"]):"—")+'</td>'
       +'<td class="term"><div class="tm">'+cell("price",i,"from",p.from)+'<span>〜</span>'+cell("price",i,"to",p.to)+'</div></td>'
       +'<td>'+delBtn("price",i)+'</td>';
@@ -4509,7 +4535,7 @@ document.querySelectorAll("[data-add]").forEach(b=>b.onclick=()=>{
   if(t==="itemName") CFG.itemName.unshift({t:"",item:"",cap:null,name:"",memo:"",_new:1});
   if(t==="map") CFG.map.unshift({sell:"",kubun:"",bill:"",tori:"",item:"",sanchi:SANCHI_ME,_new:1});
   if(t==="price") CFG.price.unshift({t:"",item:"",cap:null,sanchi:SANCHI_ME,kind:"販売",tanka:null,
-    unit:"円/ケース",from:PFROM,to:PTO,_new:1});
+    unit:"円/ケース",zei:"税抜",from:PFROM,to:PTO,_new:1});
   if(t==="partners") CFG.partners.unshift({name:"",key:"",zip:"",addr:"",person:"",mail:"",paymentMonthOffset:1,paymentDay:"月末",_new:1});
   if(t==="freight") CFG.freight.unshift({t:"",item:"",hai:"自社",carrier:"",tanka:null,unit:"円/ケース",
     cond:"条件なし",condQty:null,ruleType:"日数",ruleVal:"",memo:"",from:PFROM,to:PTO,_new:1});
@@ -5100,8 +5126,9 @@ function buildInvoiceHtml(inv){
     +'<div class="lead">下記の通りご請求申し上げます。</div>'
     +'<div class="subj"><b>件名</b>'
     +esc2(inv.subject||(inv.targetMonth+" 分 ご請求"))+'</div>'
-    +'<table class="amt"><tr><th style="width:34mm">小計</th>'
-    +'<th style="width:34mm">消費税</th><th style="width:54mm">請求金額</th></tr>'
+    +'<table class="amt"><tr><th style="width:34mm">'+(inv.zeiIn?'小計（税込）':'小計')+'</th>'
+    +'<th style="width:34mm">'+(inv.zeiIn?'うち消費税':'消費税')+'</th>'
+    +'<th style="width:54mm">請求金額</th></tr>'
     +'<tr><td>'+yen(inv.shohin+inv.soryo)+'円</td><td>'+yen(inv.taxF+inv.taxS)+'円</td>'
     +'<td class="big">'+yen(inv.total)+'円</td></tr></table>'
     +'<table class="amt"><tr><th style="width:34mm">入金期日</th>'
@@ -5355,6 +5382,12 @@ async function issueInvoice_run(custKey){
   // れんこんの明細が無くても、追加行（サンプルなど）だけで発行できます。
   if(!rows.length&&!(OPS.extra[docKey("inv",custKey,y,m)]||[]).length){
     alert("請求できる明細がありません。\n（すでに全て請求済みの可能性があります）"); return; }
+  //   税抜の単価と税込の単価が混ざっていると、どちらで計算すべきか決められません（2026-12-12）
+  if(invZeiMix(rows)){
+    alert("税抜の単価と、税込の単価が混ざっています。\n\n"
+      +"どちらで計算すればよいか決められないので、発行できません。\n\n"
+      +"単価マスタで、この取引先の行を\n"
+      +"すべて「税抜」か、すべて「税込」のどちらかにそろえてください。"); return; }
   const lines=[];
   rows.forEach(t=>{
     const d=t.deliv||t.date;                       // 明細に出すのは納品（店着）日
@@ -5408,6 +5441,7 @@ async function issueInvoice_run(custKey){
     targetMonth:y+"-"+p2(m), issueDate:issueDate, dueDate:calcDueDate(p,issueDate),
     basisLabel:kijunLabel(r)+"／"+r.shime+"締め",
     lines:lines, shohin:shohin, soryo:soryo, taxF:taxF, taxS:taxS, total:total,
+    zeiIn:!!tt.zeiIn,                 // 税込の単価で計算した請求書（2026-12-12 追加）
     memo:hd.memo||"", originalInvoiceNo:hd.fromNo||"",
     extraLines:ex.map(e=>({tekiyo:e.tekiyo,qty:e.qty,unit:e.unit,tanka:e.tanka,tax:e.tax,
                            grp:e.grp||"", smp:e.smp||""})),
@@ -6983,7 +7017,7 @@ try{const a=localStorage.getItem(ROW_KEY); if(a) iA=JSON.parse(a);
 //   それまでは new Date() だったので、古い版を開いても今日の日付が出てしまい、
 //   「新しい版に差し替わったか」を画面で確かめられませんでした。
 //   4台をそろえたか確かめるのに使います。
-const BUILD_LABEL="2026-12-01c 版（freeeへ送る前に必ず同期する）";
+const BUILD_LABEL="2026-12-12a 版（単価マスタに税込を追加）";
 document.getElementById("verLabel").textContent=BUILD_LABEL;
 try{document.getElementById("syncBadge").textContent=
   localStorage.getItem(CFG_KEY)?"● 自動保存中":"● 保存待ち";}catch(e){
