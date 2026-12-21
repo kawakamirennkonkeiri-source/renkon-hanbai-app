@@ -422,7 +422,7 @@ tr.new{animation:fl 1.4s ease-out}@keyframes fl{from{background:#FFF4DB}to{backg
     <p class="hint">商品の金額 ÷ kg です（<b>運賃は入れていません</b>）。<br>
       <b>送料込みの取引は、運賃が単価に溶け込んでいるので、商品代だけには分けられません。</b>
       そのため「送料別のぶん」と「送料込みのぶん」を分けて並べています。<br>
-      容量（1ケース何kg）が発注書に入っていない行は、kgが出せないので平均から外しています。</p>
+      容量（1ケース何kg）が発注書に入っていない行は、kgが出せないので平均から外しています。<br><b>実績がまだ無い月</b>は、左の列にも予定の数字を<b>薄い青字</b>で出しています（発注書の数量と単価マスタで計算した見通しです）。</p>
     <div id="bzTanka"></div></div>
 </section>
 
@@ -2492,11 +2492,13 @@ function bzRankDraw(act,pl){
 function bzTankaDraw(act,pl){
   // 月は請求年月（ダッシュボードの月と同じ）でまとめます
   const g={},ord=[];
-  const get=k=>{ if(!g[k]){ g[k]={sh:0,kg:0,bSh:0,bKg:0,cSh:0,cKg:0,plan:0,pSh:0,pKg:0}; ord.push(k); } return g[k]; };
+  const get=k=>{ if(!g[k]){ g[k]={sh:0,kg:0,bSh:0,bKg:0,cSh:0,cKg:0,plan:0,pSh:0,pKg:0,pbSh:0,pbKg:0,pcSh:0,pcKg:0}; ord.push(k); } return g[k]; };
   const put=(t,isPlan)=>{
     if(!(t.cap>0)) return;
     const a=get(t.y+"/"+p2(t.m)), kg=bzKg(t), sh=t.shohin||0;
-    if(isPlan){ a.pSh+=sh; a.pKg+=kg; a.plan=1; return; }
+    if(isPlan){ a.pSh+=sh; a.pKg+=kg; a.plan=1;
+      if(t.soryoKbn==="送料別"){ a.pbSh+=sh; a.pbKg+=kg; } else { a.pcSh+=sh; a.pcKg+=kg; }
+      return; }
     a.sh+=sh; a.kg+=kg;
     if(t.soryoKbn==="送料別"){ a.bSh+=sh; a.bKg+=kg; } else { a.cSh+=sh; a.cKg+=kg; }
   };
@@ -2508,15 +2510,19 @@ function bzTankaDraw(act,pl){
   ord.forEach(k=>{ const v=g[k], [y,m]=k.split("/");
     for(const f in T) T[f]+=v[f];
     const act1=v.kg>0;
+    // 実績がまだ無い月は、左の列にも予定の数字を出します（2026-12-21 経理の要望）。
+    //   行ぜんたいが薄い青字（tr.plan）になるので、実績の月とは見分けがつきます。
+    const u=act1?{sh:v.sh ,kg:v.kg ,bSh:v.bSh ,bKg:v.bKg ,cSh:v.cSh ,cKg:v.cKg }
+                :{sh:v.pSh,kg:v.pKg,bSh:v.pbSh,bKg:v.pbKg,cSh:v.pcSh,cKg:v.pcKg};
     rows+='<tr'+(act1?'':' class="plan"')+'><td><b>'+y+'年'+m+'月</b>'
       +(act1?'':'<div class="bz-sub">予定</div>')+'</td>'
-      +'<td class="num">'+(act1?yen(v.sh):"—")+'</td>'
-      +'<td class="num">'+(act1?yen(v.kg):"—")+'</td>'
-      +'<td class="num"><b>'+av(v.sh,v.kg)+'</b></td>'
-      +'<td class="num">'+(v.bKg?yen(v.bKg):"—")+'</td>'
-      +'<td class="num">'+av(v.bSh,v.bKg)+'</td>'
-      +'<td class="num">'+(v.cKg?yen(v.cKg):"—")+'</td>'
-      +'<td class="num">'+av(v.cSh,v.cKg)+'</td>'
+      +'<td class="num">'+(u.kg>0?yen(u.sh):"—")+'</td>'
+      +'<td class="num">'+(u.kg>0?yen(u.kg):"—")+'</td>'
+      +'<td class="num"><b>'+av(u.sh,u.kg)+'</b></td>'
+      +'<td class="num">'+(u.bKg?yen(u.bKg):"—")+'</td>'
+      +'<td class="num">'+av(u.bSh,u.bKg)+'</td>'
+      +'<td class="num">'+(u.cKg?yen(u.cKg):"—")+'</td>'
+      +'<td class="num">'+av(u.cSh,u.cKg)+'</td>'
       +'<td class="num" style="color:#7FA3B4">'+(v.pKg?yen(v.pKg)+' kg<br>'+av(v.pSh,v.pKg):"—")+'</td>'
       +'</tr>'; });
   rows+='<tr class="total"><td>年間（実績）</td>'
@@ -7017,7 +7023,7 @@ try{const a=localStorage.getItem(ROW_KEY); if(a) iA=JSON.parse(a);
 //   それまでは new Date() だったので、古い版を開いても今日の日付が出てしまい、
 //   「新しい版に差し替わったか」を画面で確かめられませんでした。
 //   4台をそろえたか確かめるのに使います。
-const BUILD_LABEL="2026-12-21a 版（単価マスタの税の列を見やすく）";
+const BUILD_LABEL="2026-12-21b 版（平均単価に予定の月も出す）";
 document.getElementById("verLabel").textContent=BUILD_LABEL;
 try{document.getElementById("syncBadge").textContent=
   localStorage.getItem(CFG_KEY)?"● 自動保存中":"● 保存待ち";}catch(e){
