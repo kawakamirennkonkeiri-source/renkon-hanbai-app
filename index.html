@@ -438,12 +438,13 @@ tr.new{animation:fl 1.4s ease-out}@keyframes fl{from{background:#FFF4DB}to{backg
     <div class="flex">
       <label>見積日：<input id="qtDate" placeholder="2026-09-10" style="width:120px"></label>
       <label>有効期限：<input id="qtValid" placeholder="2026-10-31" style="width:120px"></label>
+      <label>単価の税：<select id="qtZei" style="width:96px"><option>税抜</option><option>税込</option></select></label>
     </div>
     <div class="scroll" style="max-height:40vh;margin-top:8px">
       <table id="tQt"><thead><tr>
         <th style="width:32%">品名（単価マスタ）</th><th style="width:11%" class="num">数量</th>
         <th style="width:10%">単位</th><th style="width:13%" class="num">単価</th>
-        <th style="width:10%">税率</th><th style="width:17%" class="num">金額(税抜)</th>
+        <th style="width:10%">税率</th><th style="width:17%" class="num" id="qtAmtTh">金額(税抜)</th>
         <th style="width:7%"></th>
       </tr></thead><tbody></tbody></table>
     </div>
@@ -900,7 +901,7 @@ tr.new{animation:fl 1.4s ease-out}@keyframes fl{from{background:#FFF4DB}to{backg
   <div class="card">
     <h2>共有データベース（複数PCで同時に使う）</h2>
     <div class="note or" style="margin-top:0">経理と営業の2〜3台で、同じ内容を見ながら作業するための設定です。<br>
-      <b>約10秒ごと</b>にやりとりします。請求書・買取書の<b>番号はGoogle側で採番</b>するので、
+      <b>約30秒ごと</b>にやりとりします。請求書・買取書の<b>番号はGoogle側で採番</b>するので、
       2人が同時に発行しても番号の重複や二重請求になりません。<br>
       URLと合言葉は、社内の手順書（GAS_共有DB_手順書.txt）にあります。</div>
     <div class="flex">
@@ -920,7 +921,7 @@ tr.new{animation:fl 1.4s ease-out}@keyframes fl{from{background:#FFF4DB}to{backg
       このPCの中身を消す機能ではありません。<br>
       ⚠ <b>いまの内容を共有DBへ送る</b>…このPCの中身を<b>まるごと送り直します</b>。
       <b style="color:#C62828">他のPCの新しい内容を、このPCの古い内容で上書きすることがあります。</b>
-      ふだんの同期は10秒ごとに動いているので、<b>このボタンはふつう使いません</b>。
+      ふだんの同期は30秒ごとに動いているので、<b>このボタンはふつう使いません</b>。
       このPCには出ているのに<b>他のPCに出ていない</b>ときだけ使ってください。
       押すと、確認のあとに「送ります」と入力を求められます。<br>
       （消す指示は送らないので、他のPCにしかないものが消えることはありません。）</p>
@@ -1785,7 +1786,7 @@ async function syncPushNow(){
   return err;
 }
 // 発行の直前は「受け取る」だけにします。
-//   送る方は10秒ごとに勝手に動くので、ここで待つ必要がありません。
+//   送る方は30秒ごとに勝手に動くので、ここで待つ必要がありません。
 //   送るものが多い日は、ここだけで何秒もかかっていました（2026-10-16）。
 async function syncPullOnly(){
   if(!syncOn()) return;
@@ -1819,7 +1820,7 @@ function startSync(){
   drawSyncBadge(); drawSyncCard();
   if(!syncOn()) return;
   syncTick(true);
-  SYNCTIMER=setInterval(()=>{ if(document.visibilityState==="visible") syncTick(); },10000);
+  SYNCTIMER=setInterval(()=>{ if(document.visibilityState==="visible") syncTick(); },30000);
 }
 document.addEventListener("visibilitychange",()=>{ if(document.visibilityState==="visible") syncTick(); });
 function drawSyncBadge(){
@@ -2650,9 +2651,12 @@ function showDv(no){
   // 上の枠まわりは、発行するPDFと同じならびにしています（2026-10-24）。
   //   税は発行するときと同じ Math.floor で出しています。
   const tf=TF(), regNo=regNoOf();
-  const shohin=t.shohin||0, soryo=t.freight||0;
-  const taxF=Math.floor(shohin*tf.food), taxS=Math.floor(soryo*tf.fre);
-  const total=shohin+soryo+taxF+taxS;
+  // 税込の単価の取引は、金額がすでに税込なので逆算します（2026-12-21。納品書PDFと同じ出し方）
+  const shohin=t.shohin||0, soryo=t.freight||0, zeiIn=!!t.zeiIn;
+  const zsfx=zeiIn?'(税込)':'(税抜)', zpre=zeiIn?'うち':'';
+  const taxF=zeiIn?shohin-zeiNuki(shohin,tf.food):Math.floor(shohin*tf.food);
+  const taxS=zeiIn?soryo -zeiNuki(soryo ,tf.fre ):Math.floor(soryo *tf.fre );
+  const total=zeiIn?shohin+soryo:shohin+soryo+taxF+taxS;
   const ad=p?'<div class="ad">'+esc(p.zip||"")+(p.zip&&p.addr?'<br>':'')+esc(p.addr||"")+'</div>'
              +(p.person?'<div class="pn">'+esc(p.person)+'　様</div>':'')
            :'<div class="ad" style="color:#C62828">※住所が未登録です（取引先マスタ）</div>';
@@ -2677,8 +2681,9 @@ function showDv(no){
     +'<p class="iv-lead">下記の通り納品いたしました。</p>'
     +(function(){const bs=boardSubject([t.sell],p?p.name:t.customer,t.customer);
       return bs?'<div class="iv-subj"><b>件名</b>'+esc(bs)+'</div>':'';})()
-    +'<table class="iv-amt"><tr><th style="width:130px">小計</th>'
-    +'<th style="width:130px">消費税</th><th style="width:190px">納品金額</th></tr>'
+    +'<table class="iv-amt"><tr><th style="width:130px">'+(zeiIn?'小計（税込）':'小計')+'</th>'
+    +'<th style="width:130px">'+(zeiIn?'うち消費税':'消費税')+'</th>'
+    +'<th style="width:190px">納品金額</th></tr>'
     +'<tr><td>¥'+yen(shohin+soryo)+'</td><td>¥'+yen(taxF+taxS)+'</td>'
     +'<td class="big">¥'+yen(total)+'</td></tr></table>'
     +'<table><thead><tr><th>摘要</th><th class="num">数量</th>'
@@ -2688,11 +2693,11 @@ function showDv(no){
     +'</tbody></table>'
     +'<div class="iv-foot"><div class="iv-kgn">※印は軽減税率対象です。</div>'
     +'<div class="iv-uch"><table>'
-    +(soryo?'<tr><td>内訳</td><td>'+(tf.fre*100)+'%対象(税抜)</td><td class="num">¥'+yen(soryo)+'</td></tr>'
-      +'<tr><td></td><td class="s">'+(tf.fre*100)+'%消費税</td><td class="num s">¥'+yen(taxS)+'</td></tr>':'')
-    +'<tr><td>'+(soryo?'':'内訳')+'</td><td>軽減税率'+(tf.food*100)+'%対象(税抜)</td>'
+    +(soryo?'<tr><td>内訳</td><td>'+(tf.fre*100)+'%対象'+zsfx+'</td><td class="num">¥'+yen(soryo)+'</td></tr>'
+      +'<tr><td></td><td class="s">'+zpre+(tf.fre*100)+'%消費税</td><td class="num s">¥'+yen(taxS)+'</td></tr>':'')
+    +'<tr><td>'+(soryo?'':'内訳')+'</td><td>軽減税率'+(tf.food*100)+'%対象'+zsfx+'</td>'
     +'<td class="num">¥'+yen(shohin)+'</td></tr>'
-    +'<tr><td></td><td class="s">軽減税率'+(tf.food*100)+'%消費税</td>'
+    +'<tr><td></td><td class="s">'+zpre+'軽減税率'+(tf.food*100)+'%消費税</td>'
     +'<td class="num s">¥'+yen(taxF)+'</td></tr>'
     +'<tr class="t"><td></td><td>合計（税込）</td><td class="num">¥'+yen(total)+'</td></tr>'
     +'</table></div></div>'
@@ -2877,6 +2882,10 @@ function invZeiMix(rows){
   const list=(rows||[]).filter(t=>t.shohin!=null);
   return list.some(t=>t.zeiIn) && !list.every(t=>t.zeiIn);
 }
+// 税込の金額から税抜を出します（2026-12-21）。
+//   1100÷1.1 はパソコンの中では 999.9999… になり、消費税が1円ずれていました。
+//   100倍した整数で割ると、ちょうど 1000 になります。GAS側も同じ出し方です。
+const zeiNuki=(gross,rate)=>Math.floor(gross*100/(100+Math.round(rate*100)));
 function invTotals(rows,ex){
   const tf=TF();
   let shohin=rows.reduce((a,t)=>a+(t.shohin||0),0), soryo=rows.reduce((a,t)=>a+(t.freight||0),0);
@@ -2885,7 +2894,7 @@ function invTotals(rows,ex){
     // 金額はすでに税込なので、そこから消費税を逆算します。
     //   消費税 ＝ 税込 −（税込 ÷ 1.08 の切り捨て）
     //   こうすると、税込750円の品を何個買っても 750×個数 にぴったり合います。
-    const n8=Math.floor(shohin/(1+tf.food)), n10=Math.floor(soryo/(1+tf.fre));
+    const n8=zeiNuki(shohin,tf.food), n10=zeiNuki(soryo,tf.fre);
     return {shohin, soryo, taxF:shohin-n8, taxS:soryo-n10,
             total:shohin+soryo, zeiIn:true};
   }
@@ -3963,6 +3972,7 @@ function showInv(k){
   const r=shimeOf(k), p=partnerOf(k), tf=TF();
   const ex=invExtras(k,y,m), tt=invTotals(rows,ex), hd=OPS.head[docKey("inv",k,y,m)]||{};
   const shohin=tt.shohin, soryo=tt.soryo, taxF=tt.taxF, taxS=tt.taxS;
+  const zsfx=tt.zeiIn?'(税込)':'(税抜)', zpre=tt.zeiIn?'うち':'';
   const sub=shohin+soryo, hasF=rows.some(t=>t.freight);
   // 備考が1つでも入っていれば、画面にも列を出します（PDFと同じ決まりです）
   const hasNote=rows.some(t=>String(t.note||"").trim());
@@ -4019,13 +4029,13 @@ function showInv(k){
     //   画面では確かめやすいように、合計（税込）の行も出しています。
     +'<div class="iv-foot"><div class="iv-kgn">※印は軽減税率対象です。</div>'
     +'<div class="iv-uch"><table>'
-    +(soryo?'<tr><td>内訳</td><td>'+(tf.fre*100)+'%対象(税抜)</td><td class="num">¥'+yen(soryo)+'</td></tr>'
-      +'<tr><td></td><td class="s">'+(tf.fre*100)+'%消費税</td><td class="num s">¥'+yen(taxS)+'</td></tr>':'')
-    +'<tr><td>'+(soryo?'':'内訳')+'</td><td>軽減税率'+(tf.food*100)+'%対象(税抜)</td>'
+    +(soryo?'<tr><td>内訳</td><td>'+(tf.fre*100)+'%対象'+zsfx+'</td><td class="num">¥'+yen(soryo)+'</td></tr>'
+      +'<tr><td></td><td class="s">'+zpre+(tf.fre*100)+'%消費税</td><td class="num s">¥'+yen(taxS)+'</td></tr>':'')
+    +'<tr><td>'+(soryo?'':'内訳')+'</td><td>軽減税率'+(tf.food*100)+'%対象'+zsfx+'</td>'
     +'<td class="num">¥'+yen(shohin)+'</td></tr>'
-    +'<tr><td></td><td class="s">軽減税率'+(tf.food*100)+'%消費税</td>'
+    +'<tr><td></td><td class="s">'+zpre+'軽減税率'+(tf.food*100)+'%消費税</td>'
     +'<td class="num s">¥'+yen(taxF)+'</td></tr>'
-    +'<tr class="t"><td></td><td>合計（税込）</td><td class="num">¥'+yen(sub+taxF+taxS)+'</td></tr>'
+    +'<tr class="t"><td></td><td>合計（税込）</td><td class="num">¥'+yen(tt.zeiIn?sub:(sub+taxF+taxS))+'</td></tr>'
     +'</table></div></div>'
     +'<div class="iv-bik"><div class="l">備考</div>'
     +(hd.memo?esc(hd.memo).replace(/\n/g,"<br>"):'')+'</div>'
@@ -4620,7 +4630,7 @@ document.getElementById("btnCfgReset").onclick=()=>{
 
 // ===== 見積 =====
 const QT_KEY=SA.pre+"quote";
-let QT={customer:"",subject:"",date:"",valid:"",memo:"",lines:[]};
+let QT={customer:"",subject:"",date:"",valid:"",memo:"",zeiIn:false,lines:[]};
 try{const d=JSON.parse(localStorage.getItem(QT_KEY)||"null"); if(d&&d.lines) QT=d;}catch(e){}
 function qtSave(){try{localStorage.setItem(QT_KEY,JSON.stringify(QT));}catch(e){}}
 function todayStr(){const d=new Date();return ymd(d.getFullYear(),d.getMonth()+1,d.getDate());}
@@ -4636,13 +4646,22 @@ function qtTotals(){
   const tf=TF(); let s8=0,s10=0;
   QT.lines.forEach(l=>{const a=(Number(l.qty)||0)*(Number(l.tanka)||0);
     if(l.tax==="10%") s10+=a; else s8+=a;});
+  // 「税込」を選んだ見積は、入れた単価がすでに税込なので消費税を逆算します（2026-12-21）
+  if(QT.zeiIn){
+    const i8=s8-zeiNuki(s8,tf.food), i10=s10-zeiNuki(s10,tf.fre);
+    return {s8:s8,s10:s10,t8:i8,t10:i10,sub:s8+s10,tax:i8+i10,total:s8+s10,zeiIn:true};
+  }
   const t8=Math.floor(s8*tf.food), t10=Math.floor(s10*tf.fre);
-  return {s8:s8,s10:s10,t8:t8,t10:t10,sub:s8+s10,tax:t8+t10,total:s8+s10+t8+t10};
+  return {s8:s8,s10:s10,t8:t8,t10:t10,sub:s8+s10,tax:t8+t10,total:s8+s10+t8+t10,zeiIn:false};
 }
 function qtTotalText(){
   const t=qtTotals();
-  document.getElementById("qtTotal").innerHTML='小計（税抜）¥'+yen(t.sub)+'　消費税 ¥'+yen(t.tax)
+  document.getElementById("qtTotal").innerHTML=
+    (t.zeiIn?'小計（税込）¥'+yen(t.sub)+'　うち消費税 ¥'+yen(t.tax)
+            :'小計（税抜）¥'+yen(t.sub)+'　消費税 ¥'+yen(t.tax))
     +'　<b style="font-size:16px;color:var(--or)">合計 ¥'+yen(t.total)+'</b>';
+  const ath=document.getElementById("qtAmtTh");
+  if(ath) ath.textContent=t.zeiIn?"金額(税込)":"金額(税抜)";
 }
 function qtRowRefresh(i){
   const tr=document.querySelectorAll("#tQt tbody tr")[i], l=QT.lines[i];
@@ -4658,6 +4677,7 @@ function drawQt(){
   document.getElementById("qtDate").value=QT.date||todayStr();
   document.getElementById("qtValid").value=QT.valid||"";
   document.getElementById("qtMemo").value=QT.memo||"";
+  document.getElementById("qtZei").value=QT.zeiIn?"税込":"税抜";
   const items=[...new Set(qtItems().map(p=>p.item))].sort((a,b)=>a.localeCompare(b,"ja"));
   const tb=document.querySelector("#tQt tbody"); tb.innerHTML="";
   QT.lines.forEach((l,i)=>{
@@ -4714,7 +4734,7 @@ function buildQuoteHtml(q){
     +'<th class="n" style="width:28mm">明細金額</th></tr></thead><tbody>'
     +rows+frPad(pad,3)+'</tbody></table>'
     +'<div class="foot"><div class="kgn">※印は軽減税率対象です。</div>'
-    +frUchi(q.s8, q.t8, q.s10, q.t10, q.total, true)+'</div>'
+    +frUchi(q.s8, q.t8, q.s10, q.t10, q.total, true, q.zeiIn)+'</div>'
     +'<div class="bik"><div class="l">備考</div>'
     +(q.memo?esc2(q.memo).replace(/\n/g,"<br>"):'')+'</div>'
     +'</body></html>';
@@ -4763,7 +4783,7 @@ function qtBuild(){
     memo:QT.memo||"",
     lines:ls.map(l=>({item:l.item, qty:Number(l.qty), unit:l.unit||"c/s",
       tanka:Number(l.tanka), tax:l.tax||"8%", amount:Number(l.qty)*Number(l.tanka)})),
-    s8:t.s8, s10:t.s10, t8:t.t8, t10:t.t10, total:t.total,
+    s8:t.s8, s10:t.s10, t8:t.t8, t10:t.t10, total:t.total, zeiIn:!!QT.zeiIn,
     issuedAt:nowStr(), issuedBy:CFG.userName||"", pdfUrl:"", pdfName:"" };
 }
 async function issueQuote(){
@@ -4813,6 +4833,7 @@ function drawQtList(noFetch){
   tb.querySelectorAll("[data-qtcopy]").forEach(b=>b.onclick=()=>{
     const q=OPS.quotes.find(x=>x.id===b.dataset.qtcopy); if(!q) return;
     QT={customer:q.customer, subject:q.subject, date:todayStr(), valid:"", memo:q.memo,
+      zeiIn:!!q.zeiIn,
       lines:q.lines.map(l=>({item:l.item,qty:l.qty,unit:l.unit,tanka:l.tanka,tax:l.tax}))};
     qtSave(); drawQt();
     document.getElementById("qtEditor").scrollIntoView({behavior:"smooth",block:"start"});
@@ -4837,14 +4858,14 @@ function showQt(){
     +(q.subject?'<p style="font-size:12.5px;margin-top:10px"><b>件名：'+esc(q.subject)+'</b></p>':'')
     +'<div><div class="doc-total"><div class="l">お見積金額（税込）</div><div class="v">¥ '+yen(q.total)+'</div></div></div>'
     +'<table><thead><tr><th>品名</th><th class="num">数量</th><th>単位</th>'
-    +'<th class="num">単価</th><th class="num">金額(税抜)</th></tr></thead><tbody>'
+    +'<th class="num">単価</th><th class="num">金額('+(q.zeiIn?'税込':'税抜')+')</th></tr></thead><tbody>'
     +q.lines.map(l=>'<tr><td>'+esc(l.item)+'</td><td class="num">'+yen(l.qty)+'</td><td>'+esc(l.unit)
       +'</td><td class="num">¥'+yen(l.tanka)+'</td><td class="num">¥'+yen(l.amount)+'</td></tr>').join("")
     +'</tbody></table><div class="doc-foot"><table>'
-    +'<tr><td>小計（8%対象）</td><td class="num">¥'+yen(q.s8)+'</td></tr>'
-    +'<tr><td>消費税（'+(TF().food*100)+'%）</td><td class="num">¥'+yen(q.t8)+'</td></tr>'
-    +(q.s10?'<tr><td>小計（10%対象）</td><td class="num">¥'+yen(q.s10)+'</td></tr>'
-      +'<tr><td>消費税（'+(TF().fre*100)+'%）</td><td class="num">¥'+yen(q.t10)+'</td></tr>':'')
+    +'<tr><td>小計（8%対象'+(q.zeiIn?'・税込':'')+'）</td><td class="num">¥'+yen(q.s8)+'</td></tr>'
+    +'<tr><td>'+(q.zeiIn?'うち':'')+'消費税（'+(TF().food*100)+'%）</td><td class="num">¥'+yen(q.t8)+'</td></tr>'
+    +(q.s10?'<tr><td>小計（10%対象'+(q.zeiIn?'・税込':'')+'）</td><td class="num">¥'+yen(q.s10)+'</td></tr>'
+      +'<tr><td>'+(q.zeiIn?'うち':'')+'消費税（'+(TF().fre*100)+'%）</td><td class="num">¥'+yen(q.t10)+'</td></tr>':'')
     +'<tr class="total"><td>合計（税込）</td><td class="num">¥'+yen(q.total)+'</td></tr></table></div>'
     +(q.memo?'<div class="bank">'+esc(q.memo).replace(/\n/g,"<br>")+'</div>':'');
   document.getElementById("qtEditor").style.display="none";
@@ -4857,7 +4878,7 @@ document.getElementById("btnQtAdd").onclick=()=>{
   QT.lines.push({item:"",qty:null,unit:"c/s",tanka:null,tax:"8%"}); qtSave(); drawQt();};
 document.getElementById("btnQtClear").onclick=()=>{
   if(!confirm("入力中の見積内容を消します。よろしいですか？")) return;
-  QT={customer:"",subject:"",date:todayStr(),valid:"",memo:"",
+  QT={customer:"",subject:"",date:todayStr(),valid:"",memo:"",zeiIn:false,
       lines:[{item:"",qty:null,unit:"c/s",tanka:null,tax:"8%"}]};
   qtSave(); drawQt();};
 document.getElementById("btnQtPrev").onclick=()=>{
@@ -4870,6 +4891,8 @@ document.getElementById("btnQtBack").onclick=()=>{
 document.getElementById("qtCust").onchange=e=>{QT.customer=e.target.value; qtSave(); drawQt();};
 [["qtSubject","subject"],["qtDate","date"],["qtValid","valid"],["qtMemo","memo"]].forEach(([id,k])=>{
   document.getElementById(id).oninput=e=>{QT[k]=e.target.value; qtSave();};});
+document.getElementById("qtZei").onchange=e=>{
+  QT.zeiIn=(e.target.value==="税込"); qtSave(); drawQt();};
 
 // ===== 帳票HTML・PDF保存（GASでPDF化） =====
 // ===== 送信中の幕 =====
@@ -5064,8 +5087,11 @@ function frPad(n,cols){
 }
 // freee と同じ右下の「内訳」。10%が先、軽減8%があと。
 //   請求書は上の枠が合計なので合計行を出しません（showTotal=false）。
-function frUchi(s8,t8,s10,t10,total,showTotal){
+function frUchi(s8,t8,s10,t10,total,showTotal,zeiIn){
   const tf=TF(), f8=Math.round(tf.food*100), f10=Math.round(tf.fre*100);
+  // 税込の単価で作った帳票は、対象の金額がすでに税込です（2026-12-21）。
+  //   見出しを「(税込)」「うち◯%消費税」に書き分けます。
+  const sfx=zeiIn?'(税込)':'(税抜)', pre=zeiIn?'うち':'';
   let h='<div class="uch"><table>';
   let first=true;
   const blk=(lbl,amt,sub,tax)=>{
@@ -5073,8 +5099,8 @@ function frUchi(s8,t8,s10,t10,total,showTotal){
       +'<tr><td></td><td class="s">'+sub+'</td><td class="n s">'+yen(tax)+'円</td></tr>';
     first=false;
   };
-  if(s10) blk(f10+'%対象(税抜)', s10, f10+'%消費税', t10);
-  if(s8||!s10) blk('軽減税率'+f8+'%対象(税抜)', s8, '軽減税率'+f8+'%消費税', t8);
+  if(s10) blk(f10+'%対象'+sfx, s10, pre+f10+'%消費税', t10);
+  if(s8||!s10) blk('軽減税率'+f8+'%対象'+sfx, s8, pre+'軽減税率'+f8+'%消費税', t8);
   if(showTotal) h+='<tr class="t"><td></td><td>合計（税込）</td><td class="n">'
     +yen(total)+'円</td></tr>';
   return h+'</table></div>';
@@ -5147,7 +5173,7 @@ function buildInvoiceHtml(inv){
     +(hasNote?'<th style="width:26mm">備考</th>':'')+'</tr></thead><tbody>'
     +rows+frPad(pad,nCol+1)+'</tbody></table>'
     +'<div class="foot"><div class="kgn">※印は軽減税率対象です。</div>'
-    +frUchi(inv.shohin, inv.taxF, inv.soryo, inv.taxS, inv.total, false)+'</div>'
+    +frUchi(inv.shohin, inv.taxF, inv.soryo, inv.taxS, inv.total, false, inv.zeiIn)+'</div>'
     +'<div class="bik"><div class="l">備考</div>'
     +(inv.memo?esc2(inv.memo).replace(/\n/g,"<br>"):'')+'</div>'
     +'</body></html>';
@@ -5171,8 +5197,9 @@ function buildDeliveryNoteHtml(doc){
     +'</div>'
     +'<div class="lead">下記の通り納品いたしました。</div>'
     +(doc.subject?'<div class="subj"><b>件名</b>'+esc2(doc.subject)+'</div>':'')
-    +'<table class="amt"><tr><th style="width:34mm">小計</th>'
-    +'<th style="width:34mm">消費税</th><th style="width:54mm">納品金額</th></tr>'
+    +'<table class="amt"><tr><th style="width:34mm">'+(doc.zeiIn?'小計（税込）':'小計')+'</th>'
+    +'<th style="width:34mm">'+(doc.zeiIn?'うち消費税':'消費税')+'</th>'
+    +'<th style="width:54mm">納品金額</th></tr>'
     +'<tr><td>'+yen(doc.shohin+doc.soryo)+'円</td><td>'+yen(doc.taxF+doc.taxS)+'円</td>'
     +'<td class="big">'+yen(doc.total)+'円</td></tr></table>'
     +'<table class="dt"><thead><tr><th>摘要</th>'
@@ -5181,7 +5208,7 @@ function buildDeliveryNoteHtml(doc){
     +'<th class="n" style="width:28mm">明細金額</th></tr></thead><tbody>'
     +rows+frPad(pad,3)+'</tbody></table>'
     +'<div class="foot"><div class="kgn">※印は軽減税率対象です。</div>'
-    +frUchi(doc.shohin, doc.taxF, doc.soryo, doc.taxS, doc.total, true)+'</div>'
+    +frUchi(doc.shohin, doc.taxF, doc.soryo, doc.taxS, doc.total, true, doc.zeiIn)+'</div>'
     +'<div class="bik"><div class="l">備考</div>'
     +'この納品書は請求書ではありません。ご請求は別途、月次の請求書にてご案内いたします。</div>'
     +'</body></html>';
@@ -5494,14 +5521,18 @@ function buildDvDoc(t){
     qty:t.qty, unit:"c/s", tanka:t.tanka, amount:t.shohin, kind:"shohin"}];
   if(t.freight) lines.push({txNo:t.no, tekiyo:"運賃"+(t.carrier?"　"+t.carrier:""),
     qty:1, unit:"式", tanka:t.freight, amount:t.freight, kind:"freight"});
-  const shohin=t.shohin||0, soryo=t.freight||0;
-  const taxF=Math.floor(shohin*tf.food), taxS=Math.floor(soryo*tf.fre);
+  // 単価マスタで「税込」を選んだ取引は、金額がすでに税込なので消費税を逆算します（2026-12-21）。
+  //   請求書と同じ出し方なので、納品書と請求書で1円もずれません。
+  const shohin=t.shohin||0, soryo=t.freight||0, zeiIn=!!t.zeiIn;
+  const taxF=zeiIn?shohin-zeiNuki(shohin,tf.food):Math.floor(shohin*tf.food);
+  const taxS=zeiIn?soryo -zeiNuki(soryo ,tf.fre ):Math.floor(soryo *tf.fre );
   return { docNo:"DN-"+t.no, txNo:t.no, customer:t.customer,
     partner:p?{name:p.name,zip:p.zip,addr:p.addr,person:p.person}:{name:t.customer},
     subject:boardSubject([t.sell], p?p.name:t.customer, t.customer),
     delivDate:ymd(t.deliv.getFullYear(),t.deliv.getMonth()+1,t.deliv.getDate()),
     sanchi:t.sanchi, carrier:t.carrier, hai:t.hai, lines:lines,
-    shohin:shohin, soryo:soryo, taxF:taxF, taxS:taxS, total:shohin+soryo+taxF+taxS,
+    shohin:shohin, soryo:soryo, taxF:taxF, taxS:taxS, zeiIn:zeiIn,
+    total:zeiIn?shohin+soryo:shohin+soryo+taxF+taxS,
     issuedAt:nowStr(), issuedBy:CFG.userName||"" };
 }
 
@@ -6300,7 +6331,7 @@ async function freeeSendNo(no){
   if(!(await freeeOk())) return false;
 
   // 出したばかりの請求書は、まだ共有データベースへ送り出せていないことがあります。
-  //   送るのは10秒ごとで、GASは共有データベースを読みに行くため、
+  //   送るのは30秒ごとで、GASは共有データベースを読みに行くため、
   //   先に送っておかないと「請求書が見あたりません」になります（2026-11-21）。
   if(syncOn()){
     dlMsg("共有データベースへ送っています…","wait");
@@ -6958,7 +6989,7 @@ document.getElementById("btnSyncTest").onclick=async()=>{
   dlMsg("共有データベースに接続しています…","wait");
   try{ const j=await syncApi("ping",{});
     dlMsg("つながりました","ok");
-    alert("共有データベースにつながりました。\n\n「共有する」にチェックを入れると、10秒ごとにやりとりします。"
+    alert("共有データベースにつながりました。\n\n「共有する」にチェックを入れると、30秒ごとにやりとりします。"
       +(j.sheetUrl?"\n\nスプレッドシート：\n"+j.sheetUrl:""));
   }catch(e){ dlMsg("つながりません："+e.message,"ng"); alert("つながりませんでした。\n\n"+e.message); }
 };
@@ -6990,7 +7021,7 @@ document.getElementById("btnSyncSeed").onclick=async()=>{
     const NL=String.fromCharCode(10);
     const w=prompt("【ご注意】このボタンは、ほかのPCの新しい内容を、"+NL
       +"このPCの古い内容で上書きすることがあります。"+NL+NL
-      +"ふだんの同期は10秒ごとに動いているので、このボタンはふつう使いません。"+NL
+      +"ふだんの同期は30秒ごとに動いているので、このボタンはふつう使いません。"+NL
       +"このPCにだけ出ていて、ほかのPCに出てこないときだけ使ってください。"+NL+NL
       +"続けるときは　送ります　と入力してください。");
     if(w===null) return;
@@ -7023,7 +7054,7 @@ try{const a=localStorage.getItem(ROW_KEY); if(a) iA=JSON.parse(a);
 //   それまでは new Date() だったので、古い版を開いても今日の日付が出てしまい、
 //   「新しい版に差し替わったか」を画面で確かめられませんでした。
 //   4台をそろえたか確かめるのに使います。
-const BUILD_LABEL="2026-12-21b 版（平均単価に予定の月も出す）";
+const BUILD_LABEL="2026-12-21c 版（同期30秒・納品書と見積書も税込に対応）";
 document.getElementById("verLabel").textContent=BUILD_LABEL;
 try{document.getElementById("syncBadge").textContent=
   localStorage.getItem(CFG_KEY)?"● 自動保存中":"● 保存待ち";}catch(e){
