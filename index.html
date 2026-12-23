@@ -1248,7 +1248,15 @@ function inTerm(p,d){
   if(t&&d>t) return false;
   return true;
 }
-function lookup(kind,tori,item,cap,d){
+/**
+ * 単価マスタから1本引きます。
+ * old=true のときだけ、適用期間が切れていても いちばん新しい単価で代用します（2026-12-23 追加）。
+ *   ★ 来年度の「予定」でしか使いません。実績・取引・請求では絶対に使いません。
+ *   熊本の単価マスタは適用終了が 2027-03-31 までしか無く、来年度の予定が
+ *   1行も金額にならなかったため入れました（広島は適用終了が空欄なので元から引けます）。
+ *   代用した行には _old の印をつけ、画面で「いまの単価で計算した」と断ります。
+ */
+function lookup(kind,tori,item,cap,d,old){
   const t=N(tori),k=N(item); if(!t) return null;
   let c=CFG.price.filter(p=>p.kind===kind&&N(p.t)===t);
   if(!c.length) c=CFG.price.filter(p=>p.kind===kind&&N(p.t)&&N(p.t).startsWith(t.slice(0,8)));
@@ -1259,7 +1267,14 @@ function lookup(kind,tori,item,cap,d){
   let c3=c2.filter(p=>cap!=null&&p.cap!=null&&Math.abs(parseFloat(p.cap)-cap)<0.01);
   if(!c3.length) return null;
   const c4=c3.filter(p=>inTerm(p,d));
-  const h=c4.length?c4[0]:null;
+  let h=c4.length?c4[0]:null;
+  // 期間の中に1本も無く、代用してよいとき（＝来年度の予定）だけ（2026-12-23 追加）。
+  //   適用開始がいちばん新しい行を使い、_old の印をつけます。
+  if(!h&&old){
+    const c5=c3.filter(p=>p.tanka)
+      .slice().sort((a,b)=>String(b.from||"").localeCompare(String(a.from||"")));
+    if(c5.length) h=Object.assign({},c5[0],{_old:true});
+  }
   return (h&&h.tanka)?h:null;
 }
 function parseDate(s){const m=String(s).trim().match(/(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})/);
@@ -1856,7 +1871,9 @@ function build(sale,buy){
   SRC.forEach(r=>{ const o=saleTx(r,sq); if(o) TX.push(o); });
   // 予定（明日以降）。同じ計算をそのまま通すので、単価も運賃も実績と同じ引き方になります。
   TXP=[]; const pq={};
-  SRCP.forEach(r=>{ const o=saleTx(r,pq); if(o&&!o.shanai&&!isFune(o)) TXP.push(o); });
+  // 予定だけ、期間が切れた単価でも代用してよい（第3引数 true／2026-12-23）。
+  //   実績は上の SRC.forEach で、代用せずに引いています。
+  SRCP.forEach(r=>{ const o=saleTx(r,pq,true); if(o&&!o.shanai&&!isFune(o)) TXP.push(o); });
   SRCB.forEach(r=>{
     const d=parseDate(r.date); if(!d) return;
     const key=d.toDateString(); bq[key]=(bq[key]||0)+1;
@@ -1880,7 +1897,7 @@ function build(sale,buy){
 }
 
 // 発注書の1行 → 取引1件。実績と予定で同じものを使います（dq は日付ごとの連番）
-function saleTx(r,dq){
+function saleTx(r,dq,oldOK){
     const se=parseDate(r.seisan);            // 電子黒板の日付＝出荷日
     if(!se) return;
     let cs=parseFloat(r.cs); if(!(cs>0)) return;
@@ -1908,8 +1925,11 @@ function saleTx(r,dq){
     //   運賃とリードは対応表の取引先のままにしています。
     //   どこへ運ぶかは請求先とは別だからです（運賃は「届け先の都道府県」で直せます）。
     const ajBill=(aj&&aj.bill)?aj.bill:"";
-    const priceTori=(mp&&ajBill&&lookup("販売",ajBill,mp.item,cap,no))?ajBill:(mp?mp.tori:"");
-    const hit=(mp&&!sh)?lookup("販売",priceTori,mp.item,cap,no):null;
+    // old は「予定で、期間が切れた単価でも代用してよい」という印です（2026-12-23）。
+    //   build() から予定を組み立てるときだけ true が渡ってきます。
+    const old=!!oldOK;
+    const priceTori=(mp&&ajBill&&lookup("販売",ajBill,mp.item,cap,no,old))?ajBill:(mp?mp.tori:"");
+    const hit=(mp&&!sh)?lookup("販売",priceTori,mp.item,cap,no,old):null;
     // 請求先は対応表で決まりますが、ギフトのように行き先が毎回変わるものは
     //   取引の「✎ 修正」で選んだ請求先を優先します（2026-11-04 追加）。
     //   billBase は対応表どおりの請求先で、修正画面に「元はどこか」を出すために持ちます。
@@ -1932,6 +1952,8 @@ function saleTx(r,dq){
       qty:cs,unitLabel:"c/s",tanka:tk,edited:!!aj,memo:aj?(aj.memo||""):"",
       note:aj?(aj.note||""):"",          // 請求書の明細に出る備考（先方の伝票番号など）
       soryoKbn:hit?(hit.soryo||"送料込み"):"",
+      // 適用期間が切れた単価で代用した印（2026-12-23）。来年度の予定でしか立ちません。
+      tkOld:!!(hit&&hit._old),
       carrier:(fr||lead||frow)?((fr||lead||frow).carrier||""):"",
       hai:(fr||lead||frow)?((fr||lead||frow).hai||"自社"):"",
       lead:leadLabel(lead||fr),ship:se,delivSrc:noSrc,
@@ -2234,7 +2256,17 @@ function bzNoteDraw(act,pl){
   if(!TXP.length) out.push('<div class="note">まだ<b>予定</b>が入っていません。'
     +'共有データベースの Apps Script で <b>pullHachu</b> を実行すると、'
     +'発注書の明日以降を読み込んで、薄い色のぶんが出るようになります。</div>');
-  const plNG=TXP.filter(t=>t.shohin==null);
+  // 期間が切れた単価で代用した行（2026-12-23）。来年度の予定でしか立ちません。
+  //   熊本の単価マスタは適用終了が 2027-03-31 までしか無いので、来年度はここに入ります。
+  const inFy=t=>fyOf(t.y,t.m)===FY;
+  const plOld=TXP.filter(t=>t.tkOld&&inFy(t));
+  if(plOld.length) out.push('<div class="note">このうち <b>'+plOld.length+'行</b> は、'
+    +'<b>来年度の単価がまだ単価マスタに無い</b>ので、'
+    +'その取引先・品名・入数で<b>いちばん新しい単価</b>を使って計算しています。'
+    +'来年度の単価を入れ直せば、次に開いたときからそちらで計算します。</div>');
+  // いま見ている年度だけ数えます（2026-12-23 に年度のしぼりを追加）。
+  //   来年度を読み込むと今年度と来年度が混ざり、件数が合わなくなっていました。
+  const plNG=TXP.filter(t=>t.shohin==null&&inFy(t));
   if(plNG.length){
     // どの行かを出します。ここを見れば、単価マスタのどこを伸ばせばよいか分かります。
     const li=plNG.slice(0,60).map(t=>'<li>'+fmtY(t.date)+'　'+esc(t.sell||"（行先なし）")
@@ -2321,10 +2353,17 @@ function bzKpi2Draw(mySA,mySP,kpi){
     +'<span class="bz-sub" style="display:inline">　'+esc(oc.name)
     +'の共有データベースから、合計だけを読んでいます</span>';
   if(!O){
-    box.innerHTML='<p class="hint">💡 '+esc(oc.name)+'の共有データベースにまだつないでいません。'
+    // つないではいるが、この年度の数字がまだ無いときを分けます（2026-12-23 追加）。
+    //   年度でしぼるようにしたので、来年度を選ぶと「つないでいません」と出てしまい、
+    //   つないでいるのにつながっていないように見えていました。
+    const tsunagi=!!(OTHER.data&&Object.keys(OTHER.data).length);
+    box.innerHTML= tsunagi
+      ? ('<p class="hint">💡 '+esc(oc.name)+'には、<b>'+fyLabel(FY)+'の数字がまだありません</b>。'
+         +'あちらのアプリで'+fyLabel(FY)+'を開いて一度同期すると、ここに並びます。</p>')
+      : ('<p class="hint">💡 '+esc(oc.name)+'の共有データベースにまだつないでいません。'
       +'ヘッダーの「'+esc(oc.name)+'」に切り替えて、設定タブでURLと合言葉を入れると、'
       +'ここに'+esc(oc.name)+'の数字が並びます。'
-      +(OTHER.err?'<br><span style="color:#C62828">⚠ '+esc(OTHER.err)+'</span>':'')+'</p>';
+      +(OTHER.err?'<br><span style="color:#C62828">⚠ '+esc(OTHER.err)+'</span>':'')+'</p>');
     if(sb) sb.innerHTML="";
     return;
   }
@@ -7097,7 +7136,7 @@ try{const a=localStorage.getItem(ROW_KEY); if(a) iA=JSON.parse(a);
 //   それまでは new Date() だったので、古い版を開いても今日の日付が出てしまい、
 //   「新しい版に差し替わったか」を画面で確かめられませんでした。
 //   4台をそろえたか確かめるのに使います。
-const BUILD_LABEL="2026-12-23b 版（来年度の見通し・分析タブの描き直しを直しました）";
+const BUILD_LABEL="2026-12-23c 版（来年度の見通しが金額で出ます）";
 document.getElementById("verLabel").textContent=BUILD_LABEL;
 try{document.getElementById("syncBadge").textContent=
   localStorage.getItem(CFG_KEY)?"● 自動保存中":"● 保存待ち";}catch(e){
