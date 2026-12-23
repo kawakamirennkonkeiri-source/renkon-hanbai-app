@@ -1740,6 +1740,9 @@ async function syncPull(){
     if(ok){ snapMark_(d); saveSnap();
       if(PUSHHOLD){ PUSHHOLD=false; SYNCHOLD=""; PUSHFREE=true; } }
     indexCfg(); drawAll(); build(); drawLog();
+    // 分析タブも描き直します（2026-12-23 追加）。開いていないときは何もしません。
+    //   ここが無いと、同期で新しい行が入っても分析の数字だけ古いままでした。
+    bzRedraw_();
   }
   if(!ok) throw new Error("このPCに設定を保存できませんでした。保存場所がいっぱいかもしれません。");
   return n;
@@ -1960,12 +1963,20 @@ const fyNote=f=>f+"年5月〜"+(f+1)+"年4月";
 let FYWIDE=false;
 let FY=fyNow_();
 try{ const v=Number(localStorage.getItem(SA.pre+"fy")); if(v>=FY_FIRST) FY=v; }catch(e){}
+// 分析タブを描き直します（2026-12-23 追加）。
+//   ★ build() は TX／TXP を作り直すだけで、分析タブの画面は描き直しません
+//     （末尾は drawFyBox / fillYM / render / publishTotals / drawSanchi だけ）。
+//     そのため「明細を読み込む」を押しても、数字が入っているのに画面が0のままでした。
+//   閉じているときに描いても重いだけなので、開いているときだけ描きます。
+function bzRedraw_(){
+  const k=document.getElementById("bzKpi");
+  if(k&&k.innerHTML) drawBunseki();
+}
 function setFy(f){
   f=Number(f); if(!(f>2000)) return;
   FY=f; try{ localStorage.setItem(SA.pre+"fy",String(f)); }catch(e){}
   drawFyBox(); fillYM(); render(); drawSanchi();
-  const k=document.getElementById("bzKpi");
-  if(k&&k.innerHTML) drawBunseki();
+  bzRedraw_();
 }
 // 選べる年度。手元の明細と、集計だけ残っている年度の両方から作ります。
 function fyList(){
@@ -2000,14 +2011,14 @@ function drawFyBox(){
       +'（実績はまだありません。請求にも売上にも入りません）。'
       +' <button class="btn sm sub" id="btnFyWide">予定を読み込む</button>';
     const b=document.getElementById("btnFyWide");
-    if(b) b.onclick=()=>{ FYWIDE=true; rowsRebuild_(); build();
+    if(b) b.onclick=()=>{ FYWIDE=true; rowsRebuild_(); build(); bzRedraw_();
       dlMsg("来年度の予定を読み込みました。ページを開き直すと元に戻ります。","ok"); };
   }else if(FY<fyMin_()){
     w.innerHTML='この年度の<b>明細はこのPCにありません</b>'
       +'（分析の「年度の比較」は見られます）。'
       +' <button class="btn sm sub" id="btnFyWide">明細を読み込む</button>';
     const b=document.getElementById("btnFyWide");
-    if(b) b.onclick=()=>{ FYWIDE=true; rowsRebuild_(); build();
+    if(b) b.onclick=()=>{ FYWIDE=true; rowsRebuild_(); build(); bzRedraw_();
       dlMsg("古い年度の明細を読み込みました。ページを開き直すと元に戻ります。","ok"); };
   }else w.innerHTML="";
 }
@@ -2275,6 +2286,12 @@ function otherSum(){
   const o={ord:0,plan:0,qty:0,kg:0,pkg:0,ok:0,ordN:0,planN:0,
            has:false,hasPlan:false,hasKg:false};
   Object.keys(d).forEach(k=>{
+    // いま選んでいる年度だけを足します（2026-12-23 に追加）。
+    //   それまで全部の年月を足していたので、年度を変えても下の段だけ変わらず、
+    //   2027年度を選ぶと「上が0・下に2026年度の数字」という食いちがいが出ていました。
+    //   キーは "2026-06" の形です。
+    const a=String(k).split("-");
+    if(fyOf(Number(a[0]),Number(a[1]))!==FY) return;
     const m=d[k]||{};
     // 消費税の控えがまだ無い産地（前の版のまま）は、商品の税率で見当をつけます
     const ot=(m.otax==null)?Math.floor((Number(m.ord)||0)*f):(Number(m.otax)||0);
@@ -7080,7 +7097,7 @@ try{const a=localStorage.getItem(ROW_KEY); if(a) iA=JSON.parse(a);
 //   それまでは new Date() だったので、古い版を開いても今日の日付が出てしまい、
 //   「新しい版に差し替わったか」を画面で確かめられませんでした。
 //   4台をそろえたか確かめるのに使います。
-const BUILD_LABEL="2026-12-23 版（分析タブで来年度の見通しが見られます）";
+const BUILD_LABEL="2026-12-23b 版（来年度の見通し・分析タブの描き直しを直しました）";
 document.getElementById("verLabel").textContent=BUILD_LABEL;
 try{document.getElementById("syncBadge").textContent=
   localStorage.getItem(CFG_KEY)?"● 自動保存中":"● 保存待ち";}catch(e){
