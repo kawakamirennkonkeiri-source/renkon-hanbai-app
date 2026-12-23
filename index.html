@@ -651,6 +651,7 @@ tr.new{animation:fl 1.4s ease-out}@keyframes fl{from{background:#FFF4DB}to{backg
     <h2>単価マスタ <span class="cnt" id="cPrice"></span> 期間別価格<span class="sp"></span>
       <button class="btn sm sub" id="btnToMap">取引先の対応表へ ▾</button>
       <button class="btn sm sub" id="btnToItemName">請求書に書く商品名へ ▾</button>
+      <button class="btn sm sub" id="btnPriceNextFy">来年度ぶんを作る</button>
       <button class="btn sm" data-add="price">＋ 新規</button></h2>
     <div class="flex">
       <select id="fpTori"><option value="">全ての取引先</option></select>
@@ -4624,6 +4625,63 @@ function drawAll(){drawShime();drawPrice();drawFreight();drawTakuhai();drawMap()
   const c=CO();
   [["coName","name"],["coAddr","addr"],["coBank","bank"],["coInv","invoiceNo"]].forEach(([id,k])=>{
     const el=document.getElementById(id); if(el) el.value=c[k]||"";});}
+/**
+ * 単価マスタの「来年度ぶんを作る」（2026-12-23 追加）
+ *   適用開始の年がいちばん新しい行を複製し、開始日・終了日の年だけ1つ足します。
+ *   ★ 古い行は1行も消しません。
+ *     過去の取引も毎回この単価マスタから引き直して金額を出しているので、
+ *     古い行を消す（または年を外す）と、去年・おととしの売上まで変わってしまいます。
+ *   終了日が空欄（期限なし）の行は作りません。期限が無いので来年度もそのまま使われます。
+ *     広島はこの形が多いので、広島で押すとほとんど何も作らずに終わります。
+ */
+function priceNextFy(){
+  const okRow=p=>p&&p.from&&p.to&&parseDate(p.from)&&parseDate(p.to);
+  const rows=CFG.price.filter(okRow);
+  const naga=CFG.price.filter(p=>p&&p.from&&!p.to).length;   // 終了日が空欄＝期限なし
+  if(!rows.length){
+    alert("作れる行がありませんでした。\n\n"
+      +(naga?"終了日が空欄の行が "+naga+"行 あります。\n"
+            +"これは期限が無いので、来年度もそのまま使われます。作る必要はありません。"
+            :"適用開始と適用終了の両方が入っている行がありません。"));
+    return;
+  }
+  // 適用開始の年ごとに数え、いちばん新しい年をもとにします
+  const byY={}; rows.forEach(p=>{const y=parseDate(p.from).getFullYear(); byY[y]=(byY[y]||0)+1;});
+  const Y=Math.max.apply(null,Object.keys(byY).map(Number));
+  const src=rows.filter(p=>parseDate(p.from).getFullYear()===Y);
+  // 先頭の4けた（年）だけ1つ足します。「2026-12-01〜2027-04-30」のように
+  //   年をまたぐ期間も、両方を足すので「2027-12-01〜2028-04-30」になります。
+  const plus=s=>String(s).replace(/^(\d{4})/,(m,y)=>String(Number(y)+1));
+  const key=p=>[p.kind,N(p.t),N(p.item),p.cap,p.from,p.to].join("|");
+  const have={}; CFG.price.forEach(p=>{ have[key(p)]=1; });
+  const add=[];
+  src.forEach(p=>{
+    const n=Object.assign({},p); delete n._id; delete n._new;
+    n.from=plus(p.from); n.to=plus(p.to);
+    if(have[key(n)]) return;            // もう作ってある行は飛ばします
+    have[key(n)]=1; n._new=1; add.push(n);
+  });
+  if(!add.length){ alert((Y+1)+"年はじまりの行は、もう作ってあります。"); return; }
+  const r0=src[0];
+  // いま何年まであって、何年を作るのかを先に出します（2026-12-23）。
+  //   もう一度押すと、その次の年を作ってしまうので、気づけるようにしています。
+  if(!confirm("いま単価マスタにある いちばん新しい年は 【"+Y+"年】 です。\n"
+    +"その次の 【"+(Y+1)+"年】 はじまりの行を作ります。\n\n"
+    +"もとにする行："+Y+"年はじまりの "+src.length+"行\n"
+    +"作る行　　　："+(Y+1)+"年はじまりの "+add.length+"行\n"
+    +"例：　"+r0.from+" 〜 "+r0.to+"　→　"+plus(r0.from)+" 〜 "+plus(r0.to)+"\n\n"
+    +"・単価はそのまま引き継ぎます。変わるものだけ、あとから直してください\n"
+    +"・古い行はそのまま残るので、過去の売上・請求は変わりません\n"
+    +(naga?"・終了日が空欄の "+naga+"行 は、期限が無いので作りません\n":"")
+    +"\nよろしいですか？")) return;
+  CFG.price=add.concat(CFG.price);
+  ensureIds(); indexCfg(); drawAll(); build();
+  saveCfg((Y+1)+"年はじまりの単価を "+add.length+"行 作りました");
+  alert(add.length+"行 作りました。\n\n"
+    +"単価マスタのいちばん上に並んでいます。\n"
+    +"価格が変わるものだけ、単価を直してください。");
+}
+(function(){ const b=document.getElementById("btnPriceNextFy"); if(b) b.onclick=priceNextFy; })();
 document.querySelectorAll("[data-add]").forEach(b=>b.onclick=()=>{
   const t=b.dataset.add;
   if(t==="shime") CFG.shime.push({tori:"",shime:"月末",kijun:"着",memo:""});
@@ -7136,7 +7194,7 @@ try{const a=localStorage.getItem(ROW_KEY); if(a) iA=JSON.parse(a);
 //   それまでは new Date() だったので、古い版を開いても今日の日付が出てしまい、
 //   「新しい版に差し替わったか」を画面で確かめられませんでした。
 //   4台をそろえたか確かめるのに使います。
-const BUILD_LABEL="2026-12-23c 版（来年度の見通しが金額で出ます）";
+const BUILD_LABEL="2026-12-23d 版（単価マスタに「来年度ぶんを作る」を足しました）";
 document.getElementById("verLabel").textContent=BUILD_LABEL;
 try{document.getElementById("syncBadge").textContent=
   localStorage.getItem(CFG_KEY)?"● 自動保存中":"● 保存待ち";}catch(e){
