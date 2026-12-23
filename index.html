@@ -1975,6 +1975,10 @@ function fyList(){
     const y=Number(a[0]), m=Number(a[1]); if(y>2000&&m>0) s.add(fyOf(y,m)); });
   Object.keys(CFG).forEach(k=>{ if(metaCust_(k)) s.add(Number(String(k).slice(4))); });
   s.add(fyNow_());
+  // 来年度も選べるようにします（2026-12-23）。
+  //   発注書の来年度タブを「予定」として取り込むので、分析で先の見通しが見られます。
+  //   明細はこのPCに置かないので、選ぶと「読み込む」ボタンが出ます。
+  s.add(fyNow_()+1);
   return [...s].filter(x=>x>=FY_FIRST).sort((a,b)=>b-a);
 }
 function drawFyBox(){
@@ -1987,8 +1991,17 @@ function drawFyBox(){
   sel.value=String(FY);
   const w=document.getElementById("fyWarn"); if(!w) return;
   if(FYWIDE){
-    w.innerHTML='⚠ <b>古い年度の明細を読み込んでいます。</b>'
+    w.innerHTML='⚠ <b>ほかの年度の明細を読み込んでいます。</b>'
       +'このあいだはこのPCに保存しません。ページを開き直すと元に戻ります。';
+  }else if(FY>fyNow_()){
+    // 来年度（2026-12-23）。発注書の来年度タブを「予定」として読んだぶんです。
+    //   実績はまだ1件もありません。請求にも売上にも入りません。
+    w.innerHTML='来年度です。<b>発注書に入れた予定だけ</b>が見られます'
+      +'（実績はまだありません。請求にも売上にも入りません）。'
+      +' <button class="btn sm sub" id="btnFyWide">予定を読み込む</button>';
+    const b=document.getElementById("btnFyWide");
+    if(b) b.onclick=()=>{ FYWIDE=true; rowsRebuild_(); build();
+      dlMsg("来年度の予定を読み込みました。ページを開き直すと元に戻ります。","ok"); };
   }else if(FY<fyMin_()){
     w.innerHTML='この年度の<b>明細はこのPCにありません</b>'
       +'（分析の「年度の比較」は見られます）。'
@@ -2006,8 +2019,13 @@ function rowFy_(r){
 // 古い年度の明細を落とします（日付が読めない行は残します）
 function fyCut_(list){
   if(FYWIDE) return list||[];
-  const lo=fyMin_();
-  return (list||[]).filter(r=>{ const f=rowFy_(r); return f==null||f>=lo; });
+  // 上と下の両方で切ります（2026-12-23 に上を追加）。
+  //   来年度の発注書を「予定」として取り込むようにしたので、そのままだと
+  //   来年度のぶんまでこのPCに保存してしまいます。保存箱は実測で約10MBですが、
+  //   同じURLの全アプリで分け合うので、見るだけのものを置きっぱなしにはしません。
+  //   来年度は「読み込む」を押したときだけ見ます（そのあいだは保存しません）。
+  const lo=fyMin_(), hi=fyNow_();
+  return (list||[]).filter(r=>{ const f=rowFy_(r); return f==null||(f>=lo&&f<=hi); });
 }
 function fillYM(){
   // いま選んでいる年度の月だけを並べます（2026-11-23）
@@ -2197,6 +2215,11 @@ function drawBunseki(){
 // ---------- 注意書き ----------
 function bzNoteDraw(act,pl){
   const out=[];
+  // 来年度を見ているとき（2026-12-23）。実績と取り違えないように先に断っておきます。
+  if(FY>fyNow_()) out.push('<div class="note">これは<b>来年度の見通し</b>です。'
+    +'発注書の「'+fyLabel(FY)+'」のタブに入っている数量を、いまの単価で計算したものです。'
+    +'<b>取引にも請求にも1行も入っていません。</b>'
+    +'発注書の数量を書き直せば、次の取り込みでここの数字も変わります。</div>');
   if(!TXP.length) out.push('<div class="note">まだ<b>予定</b>が入っていません。'
     +'共有データベースの Apps Script で <b>pullHachu</b> を実行すると、'
     +'発注書の明日以降を読み込んで、薄い色のぶんが出るようになります。</div>');
@@ -5825,11 +5848,14 @@ function calcCust(fy){
 //   ★ 手元に明細が無い年度は、前に数えた結果をそのまま残します（2026-11-23）。
 //     数え直すと0円で上書きしてしまい、過去の売上が消えるためです。
 function publishTotals(){
-  const lo=FYWIDE?-9999:fyMin_();
+  // 手元に明細がある年度の幅。fyCut_ と同じ幅にそろえます（2026-12-23 に上を追加）。
+  //   ここに上を入れないと、来年度の集計が「読み込んだら出る・開き直したら消える」を
+  //   くりかえします（明細が無い年度を 0 で数え直してしまうため）。
+  const lo=FYWIDE?-9999:fyMin_(), hi=FYWIDE?9999:fyNow_();
   try{
     const fresh=calcTotals(), keep=CFG.totals||{};
     const t={}, inWin=k=>{ const a=String(k).split("-");
-      return fyOf(Number(a[0]),Number(a[1]))>=lo; };
+      const f=fyOf(Number(a[0]),Number(a[1])); return f>=lo&&f<=hi; };
     [...new Set(Object.keys(keep).concat(Object.keys(fresh)))].sort().forEach(k=>{
       // 手元に明細がある年度は数え直した方、無い年度は前の控えを使います。
       const v=inWin(k)?fresh[k]:(keep[k]||((fresh[k]&&fresh[k].ordN)?fresh[k]:null));
@@ -6208,8 +6234,8 @@ function drawUsage(){
     +'<p style="margin:12px 0 0">このPCが持っている<b>取引の明細</b>　'
     +'販売 '+SRC.length+'行／買取 '+SRCB.length+'行／予定 '+SRCP.length+'行<br>'
     +'<span style="color:#888;font-size:11px">'
-    +(FYWIDE?'いまは古い年度も読み込んでいます（保存はしていません）'
-            :fyLabel(fyMin_())+'以降だけを手元に置いています')+'</span></p>';
+    +(FYWIDE?'いまはほかの年度も読み込んでいます（保存はしていません）'
+            :fyLabel(fyMin_())+'〜'+fyLabel(fyNow_())+'だけを手元に置いています')+'</span></p>';
   if(p>=85){
     h+='<p class="hint" style="color:#C62828">⚠ <b>そろそろいっぱいです。</b>'
       +'このままだと請求書や設定が保存できなくなります。'
@@ -7054,7 +7080,7 @@ try{const a=localStorage.getItem(ROW_KEY); if(a) iA=JSON.parse(a);
 //   それまでは new Date() だったので、古い版を開いても今日の日付が出てしまい、
 //   「新しい版に差し替わったか」を画面で確かめられませんでした。
 //   4台をそろえたか確かめるのに使います。
-const BUILD_LABEL="2026-12-21c 版（同期30秒・納品書と見積書も税込に対応）";
+const BUILD_LABEL="2026-12-23 版（分析タブで来年度の見通しが見られます）";
 document.getElementById("verLabel").textContent=BUILD_LABEL;
 try{document.getElementById("syncBadge").textContent=
   localStorage.getItem(CFG_KEY)?"● 自動保存中":"● 保存待ち";}catch(e){
